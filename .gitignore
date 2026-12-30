@@ -1,4 +1,5 @@
 .venv/
+uv.lock
 .uv-cache/
 .uv-tools/
 .hf-cache/

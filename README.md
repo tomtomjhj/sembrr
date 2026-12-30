@@ -73,12 +73,17 @@ and with status 130 after an interrupt.
 ## Development
 
 ```sh
-uv sync
+uv sync --upgrade
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
 uv run python -m unittest discover -s tests
 ```
+
+The repository has no lockfile,
+so that development resolves from the same ranges as `uv tool install`.
+uv still writes a local `uv.lock`, which Git ignores,
+and keeps its versions until `--upgrade` resolves them again.
 
 See [DESIGN.md](DESIGN.md) for source-preservation rules
 and line-breaking policy.
