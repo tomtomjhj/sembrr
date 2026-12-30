@@ -52,8 +52,8 @@ Keep responsibilities aligned with the current modules:
 
 - `models.py` defines shared formatter types and validated options.
 - `engine.py` owns the engine contract and spaCy integration.
-- `candidates.py` discovers semantic break candidates.
-- `layout.py` selects and applies ranked breakpoints.
+- `candidates.py` ranks break candidates.
+- `layout.py` selects breaks by rank and applies them.
 - `protect.py` projects Markdown inline source into prose.
 - `markdown.py` finds format-safe blocks and coordinates batch analysis.
 - `breaks.py` is the small public facade.
@@ -85,30 +85,30 @@ Inspect the formatter stages in order:
    dependency labels,
    and dependency heads.
 3. List every candidate's source offset,
-   penalty,
-   mandatory status,
+   rank,
+   depth,
+   nesting,
    and selection status.
-   For a surprising penalty,
-   identify each dependency edge that crosses the gap
-   and its inverse-square contribution.
-   Also check the left-token function-word penalty.
-4. Inspect the complete selected path.
-   Record its printed line lengths and layout cost,
-   then compare it with the closest plausible competing path.
-   A low candidate penalty does not explain a break by itself
-   because `layout.py` optimizes the whole sentence.
+   For a surprising rank,
+   identify the punctuation,
+   part-of-speech tag,
+   or dependency label that decided it.
+4. Follow the layout from the whole sentence segment down.
+   For each piece that exceeds the target,
+   record the nesting and rank that were applied and the boundaries that they selected.
+   A strong boundary is not selected when its segment already fits.
 
 Use the first stage that produces the unexpected result
 to locate the problem:
 
 - projection and source mapping belong in `protect.py` or `markdown.py`;
 - sentence and dependency parses belong in `engine.py` or the spaCy model;
-- candidate eligibility and syntax penalties belong in `candidates.py`;
-- path selection and line-length tradeoffs belong in `layout.py`.
+- candidate eligibility and ranks belong in `candidates.py`;
+- the order and manner in which ranks are applied belong in `layout.py`.
 
 When reporting the result,
-distinguish a parser error from a scoring limitation
-and a scoring limitation from a layout tradeoff.
+distinguish a parser error from a ranking limitation
+and a ranking limitation from a layout rule.
 Include the effective mode,
 target,
 minimum,

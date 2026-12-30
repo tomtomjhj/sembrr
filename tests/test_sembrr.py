@@ -19,8 +19,10 @@ from sembrr.breaks import (
 )
 from sembrr.candidates import spacy_optional_boundaries
 from sembrr.cli import main
-from sembrr.layout import _content_extents
 from sembrr.markdown import format_markdown, format_text
+from sembrr.models import (
+    Rank,
+)
 
 
 class FixtureEngine:
@@ -92,8 +94,11 @@ class FakeToken:
         self.idx = idx
         self.i = index
         self.pos_ = pos
+        self.tag_ = ""
         self.dep_ = dependency
         self.head = self
+        self.left_edge = self
+        self.right_edge = self
 
 
 class FakeDoc:
@@ -448,24 +453,178 @@ class SembrrTests(unittest.TestCase):
 
         self.assertEqual(format_text(source, ENGINE, BreakOptions()), expected)
 
-    def test_dependency_cuts_score_every_safe_gap(self) -> None:
-        source = "Alpha beta gamma delta."
+    def test_series_boundaries_rank_below_clause_punctuation(self) -> None:
+        source = "Alpha, beta and gamma run."
         doc = _fake_tree(
             source,
-            ["Alpha", "beta", "gamma", "delta", "."],
-            [1, 1, 3, 1, 3],
+            ["Alpha", ",", "beta", "and", "gamma", "run", "."],
+            [5, 0, 0, 2, 2, 5, 5],
+            ["NOUN", "PUNCT", "NOUN", "CCONJ", "NOUN", "VERB", "PUNCT"],
+            ["nsubj", "punct", "conj", "cc", "conj", "ROOT", "punct"],
         )
 
         boundaries = spacy_optional_boundaries(source, doc)
 
         self.assertEqual(
-            [(boundary.offset, boundary.penalty) for boundary in boundaries],
+            [boundary.rank for boundary in boundaries],
+            [Rank.SERIES, Rank.SERIES, Rank.WEAK, Rank.CLAUSE],
+        )
+
+    def test_apposition_inside_a_series_is_a_series_item(self) -> None:
+        source = "Alpha, beta, gamma and delta run."
+        doc = _fake_tree(
+            source,
+            ["Alpha", ",", "beta", ",", "gamma", "and", "delta", "run", "."],
+            [7, 0, 0, 2, 2, 4, 4, 7, 7],
+            ["NOUN", "PUNCT", "NOUN", "PUNCT", "NOUN", "CCONJ", "NOUN", "VERB", "PUNCT"],
+            ["nsubj", "punct", "conj", "punct", "appos", "cc", "conj", "ROOT", "punct"],
+        )
+
+        ranks = [boundary.rank for boundary in spacy_optional_boundaries(source, doc)]
+
+        self.assertEqual(ranks[:2], [Rank.SERIES, Rank.SERIES])
+
+    def test_strong_punctuation_and_subordinators_rank_above_other_gaps(self) -> None:
+        source = "Alpha runs; beta waits because gamma fails."
+        doc = _fake_tree(
+            source,
+            ["Alpha", "runs", ";", "beta", "waits", "because", "gamma", "fails", "."],
+            [1, 4, 4, 4, 4, 7, 7, 4, 4],
+            ["NOUN", "VERB", "PUNCT", "NOUN", "VERB", "SCONJ", "NOUN", "VERB", "PUNCT"],
+            ["nsubj", "ccomp", "punct", "nsubj", "ROOT", "mark", "nsubj", "advcl", "punct"],
+        )
+
+        boundaries = spacy_optional_boundaries(source, doc)
+
+        self.assertEqual(
+            [boundary.rank for boundary in boundaries],
             [
-                (source.index(" "), 1),
-                (source.index(" ", 6), 0.25),
-                (source.rindex(" "), 1.25),
+                Rank.OTHER,
+                Rank.STRONG_PUNCTUATION,
+                Rank.OTHER,
+                Rank.CLAUSE,
+                Rank.WEAK,
+                Rank.OTHER,
             ],
         )
+
+    def test_comma_before_a_clause_coordinator_is_a_comma_boundary(self) -> None:
+        source = "Alpha runs, and beta stops."
+        doc = _fake_tree(
+            source,
+            ["Alpha", "runs", ",", "and", "beta", "stops", "."],
+            [1, 1, 1, 1, 5, 1, 1],
+            ["NOUN", "VERB", "PUNCT", "CCONJ", "NOUN", "VERB", "PUNCT"],
+            ["nsubj", "ROOT", "punct", "cc", "nsubj", "conj", "punct"],
+        )
+
+        boundaries = spacy_optional_boundaries(source, doc)
+
+        self.assertEqual(
+            [boundary.rank for boundary in boundaries],
+            [Rank.OTHER, Rank.COMMA, Rank.WEAK, Rank.OTHER],
+        )
+
+    def test_segment_that_fits_is_not_broken(self) -> None:
+        source = "alpha, beta gamma"
+        comma = BreakBoundary(source.index(" beta"), Rank.COMMA)
+
+        self.assertEqual(
+            select_breaks(source, [comma], BreakOptions(target_chars=20, min_chars=1)), []
+        )
+
+    def test_stronger_rank_breaks_before_a_weaker_rank(self) -> None:
+        source = f"{'a' * 20} {'b' * 20}, {'c' * 20} {'d' * 20}"
+        phrase = BreakBoundary(20, Rank.PHRASE)
+        comma = BreakBoundary(source.index(" c"), Rank.COMMA)
+        options = BreakOptions(target_chars=60, min_chars=1)
+
+        self.assertEqual(select_breaks(source, [phrase, comma], options), [comma])
+
+    def test_comma_rank_breaks_at_every_boundary(self) -> None:
+        source = f"{'a' * 30}, {'b' * 30}, {'c' * 30}"
+        first = BreakBoundary(31, Rank.COMMA)
+        second = BreakBoundary(63, Rank.COMMA)
+        options = BreakOptions(target_chars=70, min_chars=1)
+
+        self.assertEqual(select_breaks(source, [first, second], options), [first, second])
+
+    def test_comma_rank_does_not_leave_a_short_line(self) -> None:
+        source = f"aaa, {'b' * 40}, {'c' * 40}"
+        short = BreakBoundary(4, Rank.COMMA)
+        long = BreakBoundary(source.index(" c"), Rank.COMMA)
+        options = BreakOptions(target_chars=60, min_chars=10)
+
+        self.assertEqual(select_breaks(source, [short, long], options), [long])
+
+    def test_clause_rank_uses_the_fewest_and_shallowest_boundaries(self) -> None:
+        source = f"{'a' * 30} {'b' * 30} {'c' * 30}"
+        deep = BreakBoundary(30, Rank.CLAUSE, depth=4)
+        shallow = BreakBoundary(61, Rank.CLAUSE, depth=1)
+        options = BreakOptions(target_chars=80, min_chars=1)
+
+        self.assertEqual(select_breaks(source, [deep, shallow], options), [shallow])
+
+    def test_boundary_inside_a_group_waits_for_the_boundary_after_it(self) -> None:
+        subject = f"{'a' * 20}, {'b' * 20}, {'c' * 20}"
+        source = f"{subject} {'d' * 40}"
+        group = (0, len(subject))
+        commas = [BreakBoundary(offset, Rank.SERIES, nested_in=(group,)) for offset in (21, 43)]
+        predicate = BreakBoundary(len(subject), Rank.CLAUSE)
+        options = BreakOptions(target_chars=70, min_chars=1)
+
+        self.assertEqual(select_breaks(source, [*commas, predicate], options), [predicate])
+
+    def test_clause_boundaries_of_different_nesting_combine(self) -> None:
+        source = f"{'a' * 40} {'b' * 40} {'c' * 40}"
+        outer = BreakBoundary(40, Rank.PHRASE)
+        inner = BreakBoundary(81, Rank.PHRASE, nested_in=((30, len(source)),))
+        options = BreakOptions(target_chars=60, min_chars=1)
+
+        self.assertEqual(select_breaks(source, [outer, inner], options), [outer, inner])
+
+    def test_series_rank_fills_lines(self) -> None:
+        source = f"{'a' * 20}, {'b' * 20}, {'c' * 20}, {'d' * 20}"
+        commas = [BreakBoundary(offset, Rank.SERIES) for offset in (21, 43, 65)]
+        options = BreakOptions(target_chars=70, min_chars=1)
+
+        self.assertEqual(select_breaks(source, commas, options), [commas[2]])
+
+    def test_weaker_rank_splits_a_piece_that_still_overflows(self) -> None:
+        source = f"{'a' * 20}, {'b' * 40} {'c' * 40}"
+        comma = BreakBoundary(21, Rank.COMMA)
+        clause = BreakBoundary(source.index(" c"), Rank.CLAUSE)
+        options = BreakOptions(target_chars=60, min_chars=1)
+
+        self.assertEqual(select_breaks(source, [comma, clause], options), [comma, clause])
+
+    def test_semantic_mode_can_leave_a_small_overflow(self) -> None:
+        source = f"{'a' * 45} {'b' * 45}"
+        boundary = BreakBoundary(45, Rank.PHRASE)
+
+        self.assertEqual(select_breaks(source, [boundary], BreakOptions(target_chars=88)), [])
+        self.assertEqual(
+            select_breaks(source, [boundary], BreakOptions(mode="strict", target_chars=88)),
+            [boundary],
+        )
+
+    def test_semantic_mode_ignores_boundaries_without_syntactic_support(self) -> None:
+        source = f"{'a' * 60} {'b' * 60}"
+        boundary = BreakBoundary(60, Rank.OTHER)
+
+        self.assertEqual(select_breaks(source, [boundary], BreakOptions(target_chars=88)), [])
+        self.assertEqual(
+            select_breaks(source, [boundary], BreakOptions(mode="strict", target_chars=88)),
+            [boundary],
+        )
+
+    def test_sentence_mode_ignores_optional_boundaries(self) -> None:
+        source = f"{'a' * 60}, {'b' * 60}. {'c' * 10}"
+        comma = BreakBoundary(61, Rank.COMMA)
+        sentence = BreakBoundary(source.index(" c"), Rank.SENTENCE)
+        options = BreakOptions(mode="sentence", target_chars=40)
+
+        self.assertEqual(select_breaks(source, [comma, sentence], options), [sentence])
 
     def test_punctuation_and_wrappers_do_not_change_boundary_eligibility(self) -> None:
         source = "(Alpha beta — gamma delta.)"
@@ -481,187 +640,6 @@ class SembrrTests(unittest.TestCase):
             [boundary.offset for boundary in boundaries],
             [index for index, char in enumerate(source) if char == " "],
         )
-
-    def test_left_punctuation_dependency_does_not_raise_cut_penalty(self) -> None:
-        for punctuation in (",", ":", ";", "—"):
-            with self.subTest(punctuation=punctuation):
-                source = f"Alpha{punctuation} beta."
-                doc = _fake_tree(
-                    source,
-                    ["Alpha", punctuation, "beta", "."],
-                    [0, 2, 2, 2],
-                    ["NOUN", "PUNCT", "NOUN", "PUNCT"],
-                )
-
-                boundaries = spacy_optional_boundaries(source, doc)
-
-                self.assertEqual(
-                    boundaries,
-                    [BreakBoundary(offset=len(f"Alpha{punctuation}"), penalty=0)],
-                )
-
-    def test_punctuation_dependency_still_scores_a_later_gap(self) -> None:
-        source = "Alpha; beta gamma."
-        doc = _fake_tree(
-            source,
-            ["Alpha", ";", "beta", "gamma", "."],
-            [0, 3, 2, 3, 3],
-            ["NOUN", "PUNCT", "NOUN", "NOUN", "PUNCT"],
-        )
-
-        boundaries = spacy_optional_boundaries(source, doc)
-
-        self.assertEqual(
-            boundaries,
-            [
-                BreakBoundary(offset=6, penalty=0),
-                BreakBoundary(offset=11, penalty=0.25),
-            ],
-        )
-
-    def test_right_coordinator_dependency_does_not_raise_cut_penalty(self) -> None:
-        source = "Alpha and beta."
-        doc = _fake_tree(
-            source,
-            ["Alpha", "and", "beta", "."],
-            [0, 0, 2, 2],
-            ["NOUN", "CCONJ", "NOUN", "PUNCT"],
-            ["ROOT", "cc", "ROOT", "punct"],
-        )
-
-        boundaries = spacy_optional_boundaries(source, doc)
-
-        self.assertEqual(
-            boundaries,
-            [
-                BreakBoundary(offset=5, penalty=0),
-                BreakBoundary(offset=9, penalty=1),
-            ],
-        )
-
-    def test_coordinator_dependency_still_scores_an_earlier_gap(self) -> None:
-        source = "Alpha beta and gamma."
-        doc = _fake_tree(
-            source,
-            ["Alpha", "beta", "and", "gamma", "."],
-            [0, 0, 0, 0, 3],
-            ["NOUN", "NOUN", "CCONJ", "NOUN", "PUNCT"],
-            ["ROOT", "dep", "cc", "conj", "punct"],
-        )
-
-        boundaries = spacy_optional_boundaries(source, doc)
-
-        self.assertAlmostEqual(boundaries[0].penalty, 1 + 0.25 + 1 / 9)
-        self.assertAlmostEqual(boundaries[1].penalty, 1 / 9)
-
-    def test_short_dependencies_make_a_break_expensive(self) -> None:
-        source = "Alpha and beta arrives."
-        doc = _fake_tree(
-            source,
-            ["Alpha", "and", "beta", "arrives", "."],
-            [3, 2, 0, 3, 3],
-        )
-
-        boundaries = spacy_optional_boundaries(source, doc)
-
-        self.assertGreater(boundaries[1].penalty, boundaries[0].penalty)
-
-    def test_function_words_are_expensive_line_endings(self) -> None:
-        source = "Alpha and beta arrives."
-        doc = _fake_tree(
-            source,
-            ["Alpha", "and", "beta", "arrives", "."],
-            [0, 0, 3, 0, 3],
-            ["NOUN", "CCONJ", "NOUN", "VERB", "PUNCT"],
-        )
-
-        boundaries = spacy_optional_boundaries(source, doc)
-
-        self.assertGreaterEqual(boundaries[1].penalty, 1)
-
-    def test_semantic_selection_prefers_stronger_syntax(self) -> None:
-        source = f"{'a' * 35} {'b' * 35} {'c' * 35}"
-        weak = BreakBoundary(offset=35, penalty=1)
-        strong = BreakBoundary(offset=71, penalty=0.1)
-        options = BreakOptions(target_chars=80)
-
-        self.assertEqual(select_breaks(source, [weak, strong], options), [strong])
-
-    def test_content_extents_preserve_trimmed_segment_lengths(self) -> None:
-        source = "  alpha \t beta\n\n gamma  "
-        offsets = list(range(len(source) + 1))
-        content_starts, content_ends = _content_extents(source, offsets)
-
-        for left in range(len(offsets)):
-            for right in range(left + 1, len(offsets)):
-                expected = len(source[offsets[left] : offsets[right]].strip())
-                actual = max(0, content_ends[right] - content_starts[left])
-                self.assertEqual(actual, expected)
-
-    def test_global_selection_avoids_extra_strong_breaks(self) -> None:
-        source = " ".join(part * 45 for part in "abcd")
-        first = BreakBoundary(offset=45, penalty=0.1)
-        middle = BreakBoundary(offset=91, penalty=0.2)
-        last = BreakBoundary(offset=137, penalty=0.1)
-        options = BreakOptions(target_chars=100)
-
-        self.assertEqual(
-            select_breaks(source, [first, middle, last], options),
-            [middle],
-        )
-
-    def test_short_segment_length_is_a_soft_cost(self) -> None:
-        source = f"{'a' * 20} {'b' * 90}"
-        boundary = BreakBoundary(offset=20, penalty=0)
-        options = BreakOptions(target_chars=100, min_chars=24)
-
-        self.assertEqual(select_breaks(source, [boundary], options), [boundary])
-
-    def test_semantic_mode_can_leave_a_small_overflow(self) -> None:
-        source = f"{'a' * 50} {'b' * 51}"
-        boundary = BreakBoundary(offset=50, penalty=1)
-        options = BreakOptions(target_chars=100)
-
-        self.assertEqual(select_breaks(source, [boundary], options), [])
-
-    def test_strict_mode_uses_a_weak_boundary_for_overflow(self) -> None:
-        source = f"{'a' * 50} {'b' * 51}"
-        boundary = BreakBoundary(offset=50, penalty=1)
-        options = BreakOptions(mode="strict", target_chars=100)
-
-        self.assertEqual(select_breaks(source, [boundary], options), [boundary])
-
-    def test_strict_mode_enforces_target_before_minimum(self) -> None:
-        source = f"{'a' * 50} {'b' * 50}"
-        boundary = BreakBoundary(offset=50, penalty=0)
-        options = BreakOptions(
-            mode="strict",
-            target_chars=100,
-            min_chars=100,
-        )
-
-        self.assertEqual(select_breaks(source, [boundary], options), [boundary])
-
-    def test_sentence_mode_ignores_optional_boundaries(self) -> None:
-        source = "First sentence. Second sentence."
-        mandatory = BreakBoundary(
-            offset=source.index(" ", source.index(".")),
-            penalty=0,
-            mandatory=True,
-        )
-        optional = BreakBoundary(offset=source.index(" "), penalty=0)
-
-        self.assertEqual(
-            select_breaks(source, [optional, mandatory], BreakOptions(mode="sentence")),
-            [mandatory],
-        )
-
-    def test_selection_uses_printed_source_length(self) -> None:
-        source = "**Writers keep context visible; readers understand the result**"
-        boundary = BreakBoundary(offset=source.index(";") + 1, penalty=0)
-        options = BreakOptions(target_chars=59, min_chars=10)
-
-        self.assertEqual(select_breaks(source, [boundary], options), [boundary])
 
     def test_strict_mode_preserves_oversized_markdown_atom(self) -> None:
         source = (
@@ -752,8 +730,8 @@ class RealEngineEndToEndTests(unittest.TestCase):
         )
         expected = (
             "It is not merely evidence that the integration is feasible;\n"
-            "it is the closest implementation reference for wiring the same value path\n"
-            "into the xyz interpreter.\n"
+            "it is the closest implementation reference\n"
+            "for wiring the same value path into the xyz interpreter.\n"
         )
 
         self.assertEqual(format_markdown(source, self.engine, BreakOptions()), expected)
@@ -786,9 +764,9 @@ class RealEngineEndToEndTests(unittest.TestCase):
         )
         expected = (
             "Review [`render_page()`](api.md)\n"
-            "before the integration\n"
-            "runner processes\n"
-            "the remaining configuration values.\n"
+            "before the integration runner\n"
+            "processes the remaining\n"
+            "configuration values.\n"
         )
         options = BreakOptions(
             mode="strict",
@@ -831,6 +809,26 @@ class RealEngineEndToEndTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(format_markdown(source, self.engine, options), expected)
 
+    def test_enumerator_label_stays_with_its_sentence(self) -> None:
+        cases = [
+            (
+                "**Answer.** A. Keep the current interface.\n",
+                "**Answer.**\nA. Keep the current interface.\n",
+            ),
+            (
+                "**3a. Send the question.** The draft is ready.\n",
+                "**3a. Send the question.**\nThe draft is ready.\n",
+            ),
+            (
+                "The answer is B. It is shorter.\n",
+                "The answer is B.\nIt is shorter.\n",
+            ),
+        ]
+
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(format_markdown(source, self.engine, BreakOptions()), expected)
+
     def test_semantic_mode_avoids_an_optional_overflow(self) -> None:
         source = (
             "Use [`ReportRunner.execute()`](reference/runner.md#execute) with `--dry-run` "
@@ -855,7 +853,7 @@ def _sentence_boundaries(text: str) -> list[BreakBoundary]:
 
         offset = _after_closing_punctuation(text, index + 1)
         if offset < len(text) and text[offset].isspace():
-            boundaries.append(BreakBoundary(offset=offset, penalty=0, mandatory=True))
+            boundaries.append(BreakBoundary(offset=offset, rank=Rank.SENTENCE))
         index = offset + 1
 
     return boundaries
@@ -863,7 +861,7 @@ def _sentence_boundaries(text: str) -> list[BreakBoundary]:
 
 def _whitespace_boundaries(text: str) -> list[BreakBoundary]:
     return [
-        BreakBoundary(offset=index, penalty=1)
+        BreakBoundary(offset=index, rank=Rank.PHRASE)
         for index, char in enumerate(text)
         if char.isspace() and 0 < index < len(text) - 1
     ]
@@ -891,6 +889,14 @@ def _fake_tree(
 
     for token, head in zip(tokens, heads, strict=True):
         token.head = tokens[head]
+    for token in tokens:
+        node = token
+        while True:
+            node.left_edge = min(node.left_edge, token, key=lambda item: item.i)
+            node.right_edge = max(node.right_edge, token, key=lambda item: item.i)
+            if node.head is node:
+                break
+            node = node.head
 
     return FakeDoc(tokens)
 

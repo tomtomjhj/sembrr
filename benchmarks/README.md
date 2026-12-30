@@ -1,4 +1,6 @@
-# Performance Benchmarks
+# Benchmarks
+
+## Performance
 
 Run the complete benchmark from the repository root:
 
@@ -64,3 +66,26 @@ and common numerical-library thread variables.
 
 The script does not enforce performance thresholds.
 Use repeated before-and-after runs to decide whether a change is meaningful.
+
+## Agreement With Human Line Breaks
+
+`agreement.py` compares Sembrr's breaks with Markdown
+that a person wrote with semantic line breaks:
+
+```sh
+uv run python benchmarks/agreement.py article.md another.md
+```
+
+For each plain paragraph longer than the target,
+the script joins the lines,
+formats the paragraph,
+and compares the line ends inside sentences.
+*Precision* is the share of Sembrr's optional breaks that the person also made.
+*Recall* is the share of the person's breaks that Sembrr made.
+
+A person breaks many sentences that fit the target,
+and Sembrr breaks only sentences that exceed it,
+so recall stays low by design.
+Precision and the share of paragraphs without an extra break
+are the figures to compare between two versions of the formatter.
+The repository holds no reference text.

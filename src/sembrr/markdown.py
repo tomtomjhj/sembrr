@@ -364,7 +364,14 @@ def _format_projected_prose(
     options: BreakOptions,
 ) -> str:
     source_boundaries = [
-        replace(candidate, offset=projected.source_offset(candidate.offset))
+        replace(
+            candidate,
+            offset=projected.source_offset(candidate.offset),
+            nested_in=tuple(
+                (projected.source_offset(start), projected.source_offset(end))
+                for start, end in candidate.nested_in
+            ),
+        )
         for candidate in analysis
     ]
     selected = select_breaks(

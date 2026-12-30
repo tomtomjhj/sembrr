@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import Any, Protocol
 
 from .candidates import dedupe_boundaries, spacy_optional_boundaries
-from .models import BreakBoundary
+from .models import BreakBoundary, Rank
 
 BreakAnalysis = list[BreakBoundary]
 
@@ -110,21 +111,28 @@ class SentenceEngine:
         boundaries: list[BreakBoundary] = []
 
         for sent in doc.sents:
-            offset = sent.end_char
+            offset = _before_enumerator_label(text, sent.end_char)
             offset = _after_closing_punctuation(text, offset)
             if offset < len(text) and text[offset].isspace():
-                boundaries.append(
-                    BreakBoundary(
-                        offset=offset,
-                        penalty=0,
-                        mandatory=True,
-                    )
-                )
+                boundaries.append(BreakBoundary(offset=offset, rank=Rank.SENTENCE))
 
         return boundaries
 
 
 CLOSING_SENTENCE_MARKUP = "\"')]}"
+
+# A label such as `A.` or `3a.` that follows a sentence end or starts the text.
+ENUMERATOR_LABEL = re.compile(r"(?:^|(?<=[.!?:]))\s*(?:\d{1,3}[a-z]?|[A-Za-z])[.)]$")
+
+
+def _before_enumerator_label(text: str, offset: int) -> int:
+    """Move a sentence end that follows an enumerator label to the label's start.
+
+    spaCy ends a sentence after a label, so the label would be cut off
+    from the sentence that it introduces.
+    """
+    label = ENUMERATOR_LABEL.search(text[:offset])
+    return offset if label is None else label.start()
 
 
 def _after_closing_punctuation(text: str, offset: int) -> int:

@@ -17,17 +17,24 @@ it performs five steps:
 1. Project source into prose.
    In Markdown mode,
    replace indivisible source ranges with single-token placeholders.
-2. Ask spaCy for sentence boundaries and a dependency tree.
+2. Ask spaCy for sentence boundaries,
+   part-of-speech tags,
+   and a dependency tree.
 3. Treat sentence boundaries as mandatory
-   and score every safe space between tokens as an optional boundary.
-4. Select the lowest-cost complete line layout.
+   and give every safe space between tokens a *rank*,
+   from clause punctuation down to a gap with no grammatical support.
+4. Break each sentence that exceeds the target at its strongest boundaries,
+   and repeat with weaker boundaries for each piece that still exceeds it.
 5. Map selected boundaries back to the original source.
 
 A sentence remains on one line when it fits the target.
-For a longer sentence,
-low dependency-cut penalties favor boundaries between loosely connected phrases.
-Line-length costs prevent those local scores
-from deciding each break in isolation.
+A longer sentence breaks where its largest parts meet:
+at a semicolon before a comma,
+at a comma before a subordinate clause,
+and at a clause before a prepositional phrase.
+Line length decides only whether a part must be broken further.
+It does not move a break to make lines more even,
+because a semantic line ends where a unit of thought ends.
 
 ## Source Preservation
 
@@ -119,6 +126,11 @@ in `the model runs`,
 one edge connects `the` to `model`,
 and another connects `model` to `runs`.
 
+spaCy can end a sentence after an enumerator label such as `A.` or `3a.`.
+When a sentence end follows a label that starts the text or follows another sentence end,
+Sembrr moves the boundary to the start of the label,
+so the label stays on the line of the sentence that it introduces.
+
 Installing Sembrr also installs the default model.
 A model selected with `--model` must already be installed.
 Every mode requires sentence boundaries.
@@ -132,7 +144,7 @@ Model components unrelated to sentence and dependency analysis are excluded.
 The scoring model is English-specific.
 Selecting another spaCy model does not make the formatter language-independent.
 
-## Boundary Discovery
+## Boundary Ranks
 
 ### Candidate Boundaries
 
@@ -143,128 +155,136 @@ An *optional boundary* is a token gap that the layout may select.
 Inline atomic spans appear as single tokens,
 so no optional boundary can occur inside them.
 
-### Dependency-Cut Penalties
+### Ranks
 
-Each optional boundary receives a numeric *dependency-cut penalty*.
-An edge crosses a token gap when its connected tokens lie on opposite sides.
-If those tokens are `d` positions apart,
-the edge contributes `1 / d²` to that token gap's penalty.
+Each optional boundary has a *rank*.
+A lower rank is a stronger boundary.
+The ranks rely first on punctuation and part-of-speech tags,
+which the small model reports reliably,
+and use dependency labels only to tell similar cases apart.
 
-Short edges represent local grammatical cohesion
-and contribute most to the penalty.
-Long edges between clauses contribute less.
-A low penalty therefore identifies a token gap that cuts little local structure.
+1. *Strong punctuation*:
+   after a semicolon,
+   colon,
+   or dash.
+2. *Comma*:
+   after a comma that separates clauses or phrases.
+3. *Coordination*:
+   before a coordinating conjunction that joins two clauses.
+4. *Series*:
+   after a comma between the items of a series,
+   and before the conjunction that introduces its last item.
+5. *Clause*:
+   before a subordinating conjunction or a relative pronoun,
+   before an opening parenthesis,
+   before a conjunction that joins two phrases,
+   before a preposition or an infinitive marker that introduces a verb phrase,
+   as in `by linking the parts` and `to keep the order`,
+   and between a subject of several words and its predicate.
+6. *Phrase*:
+   before a preposition that introduces a noun phrase.
+7. *Other*:
+   any remaining gap after a content word.
+8. *Weak*:
+   a gap after a preposition,
+   auxiliary,
+   conjunction,
+   determiner,
+   particle,
+   or punctuation mark of no higher rank.
+   A break there leaves a word at the line end that belongs to the next line.
 
-A token gap after a preposition,
-auxiliary,
-conjunction,
-determiner,
-or particle receives one additional fixed penalty.
-This penalty discourages those words from ending a line.
-Other local grammatical relationships receive protection
-from the inverse-square contributions of their dependency edges.
+A comma is a series comma when a conjunct starts directly after it,
+or when a coordinating conjunction after it introduces a nominal conjunct.
+An adjective that modifies the same noun as the word before the comma
+also continues a series.
+So does an apposition to an item of a series,
+because the parser often labels an item of a long series as an apposition.
 
-The scorer does not assign separate categories to semicolons,
-dashes,
-parentheticals,
-subordinate clauses,
-or coordination.
-Those structures affect the shape of the dependency tree
-and therefore the dependency-cut penalty.
+Each boundary also records the *depth* of the token after it,
+the number of dependency edges between that token and the root of the sentence.
+A coordinating conjunction takes the depth of its first conjunct,
+because it separates the conjuncts at that level.
+Among boundaries of one rank,
+a lower depth belongs to a phrase that attaches higher in the sentence.
 
-### Scoring Exceptions
+### Nesting
 
-Most dependency edges contribute their normal penalty
-wherever they cross a token gap.
-Two edges are excluded at one token gap
-because they would make a useful boundary look too expensive.
-In the examples below,
-`|` marks the token gap being scored.
+A boundary inside the subject of a clause is *nested* in that subject.
+Each boundary records the source ranges of the subjects that contain it.
+A subject is one part of its clause,
+so the boundary between the subject and its predicate separates larger parts
+than any boundary inside the subject,
+whatever their ranks.
+Punctuation of the comma rank and above is never nested,
+because it separates clauses.
 
-Consider a token gap after punctuation:
+### Enumerator Labels
 
-`the check passes; | the release proceeds`
+spaCy can end a sentence after an enumerator label such as `A.` or `3a.`.
+When a sentence end follows a label that starts the text or follows another sentence end,
+Sembrr moves the boundary to the start of the label,
+so the label stays on the line of the sentence that it introduces.
 
-spaCy can attach the punctuation token to a word across that token gap.
-That edge records where punctuation belongs in the parse.
-It does not make the clauses more closely related.
-When Sembrr scores the token gap immediately after punctuation,
-the punctuation token's own edge does not contribute.
-
-A *coordinating conjunction* joins parallel words,
-phrases,
-or clauses.
-Now consider a token gap before one:
-
-`the reader validates input | and records output`
-
-spaCy connects `and` to the phrase before it
-and labels that edge `cc`,
-for coordinating conjunction.
-That edge identifies the coordination
-and therefore supports a break before the conjunction.
-When Sembrr scores that token gap,
-the conjunction token's own edge does not contribute.
-
-Each exclusion applies only at the illustrated token gap.
-The edge still contributes at any other token gap that it crosses,
-and every other dependency edge keeps its normal penalty.
-Removing one contribution lowers an optional boundary's penalty.
-It does not make the boundary mandatory.
-
-## Global Selection
+## Layout
 
 For selection,
 the paragraph start and end act like sentence boundaries.
 The text between consecutive boundaries is a *sentence segment*.
 Selection operates independently within each segment.
-A segment that already fits `target_chars` remains on one line.
 
+A segment that fits `target_chars` remains on one line.
 For a longer segment,
-the start,
-optional boundaries,
-and end form a directed acyclic graph.
-A graph edge represents one possible printed line.
-Exact dynamic programming finds the minimum-cost path through that graph.
+the layout tries the boundaries in order:
+the least nested first,
+and among those the strongest rank.
+A subject counts for nesting only while it is a proper part of the segment.
+The segment breaks at the first rank that yields a break.
+Each resulting piece that still exceeds the target
+is split in the same way with the boundaries that were not tried.
+A selected boundary therefore separates larger parts of the sentence
+than the boundaries that are selected inside those parts.
 
-Every graph edge receives costs based on printed line length:
+How a rank is applied depends on what its boundaries separate:
 
-- *overflow cost*, based on the squared character count beyond `target_chars`;
-- *shortfall cost*, based on the squared character count below `min_chars`;
-- *raggedness cost*, based on unused space below `target_chars`.
+- *Strong punctuation* and *comma* boundaries separate parallel parts.
+  The segment breaks at every one of them,
+  except where a break would leave a line shorter than `min_chars`.
+- *Coordination*,
+  *clause*,
+  and *phrase* boundaries are applied sparingly.
+  The layout selects the fewest boundaries that make every line fit,
+  and among equal choices the boundaries of the lowest total depth.
+  These boundaries accumulate while the order advances,
+  so that a weaker or more nested boundary can complete a layout
+  that the earlier boundaries could not reach alone.
+- *Series* boundaries fill lines.
+  Items stay together on a line while they fit,
+  so a series of short items does not become one line per item.
+- *Other* and *weak* boundaries have no grammatical support.
+  Only strict mode uses them,
+  filling each line to the target,
+  with the other boundaries first.
 
-A line that ends at an optional boundary also receives a fixed break cost
-and that boundary's dependency-cut penalty.
+Semantic mode accepts a line that exceeds the target by up to one twentieth
+before it breaks inside a clause.
+A sentence with no punctuation that is two characters too long stays on one line.
+Semantic mode also leaves a line over the target
+when the line contains no boundary above the *other* rank.
 
-Final-line underfill receives a larger raggedness cost
-to avoid stranding a short sentence tail.
-The minimum line length is soft,
-so a strong boundary can produce a short but coherent line.
-
-Semantic mode sums these costs directly.
-Its overflow term is an ordinary squared cost,
-so it can leave a slightly over-target line intact
-when every available boundary is weak.
-
-Strict mode compares paths first by total squared overflow,
-then by the remaining layout cost.
-This comparison selects a zero-overflow path whenever one exists.
+Strict mode uses every rank,
+so it keeps each line within the target whenever a token gap permits.
 An atomic span can still exceed the target.
 
-The optimizer uses printed source lengths.
+The layout uses printed source lengths.
 Markdown delimiters count toward the target
 even though they are omitted or replaced in the NLP projection.
-
-For `N` source characters and `B` optional boundaries in a sentence,
-selection takes `O(N + B²)` time and `O(B)` extra space.
-Dependency scoring is also at most quadratic in the sentence token count.
-Typical use remains dominated by spaCy startup and parsing.
 
 ## Modes
 
 - `sentence` emits only sentence boundaries.
-- `semantic` uses dependency-cut penalties and soft length costs.
-- `strict` enforces the target whenever safe boundaries permit.
+- `semantic` breaks an overlong sentence at ranked boundaries with grammatical support.
+- `strict` also uses the remaining token gaps to enforce the target.
 
 ## Defaults
 
@@ -295,14 +315,11 @@ Tests cover these guarantees:
 
 These works provide background for the current design:
 
-- Donald E. Knuth and Michael F. Plass,
-  [Breaking Paragraphs into Lines](https://doi.org/10.1002/spe.4380111102),
-  for global line-layout optimization.
+- Mattt,
+  [Semantic Line Breaks](https://sembr.org/),
+  for the convention and its order of preferred break positions.
 - Jesús Calleja,
   Thierry Etchegoyhen,
   and David Ponce,
   [Automating Easy Read Text Segmentation](https://aclanthology.org/2024.findings-emnlp.694.pdf),
   for automatic semantic text segmentation.
-- Yikang Shen and others,
-  [Straight to the Tree: Constituency Parsing with Neural Syntactic Distance](https://aclanthology.org/P18-1108/),
-  for syntax-derived boundary scoring.
