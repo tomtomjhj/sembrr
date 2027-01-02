@@ -216,8 +216,15 @@ A subject is one part of its clause,
 so the boundary between the subject and its predicate separates larger parts
 than any boundary inside the subject,
 whatever their ranks.
-Punctuation of the comma rank and above is never nested,
-because it separates clauses.
+Punctuation of the comma rank and above is not nested in a subject,
+because it separates clauses
+and is more reliable than the subject range from the parser.
+
+A boundary inside a matched pair of parentheses is nested in that pair,
+whatever its rank.
+A parenthesis is one part of its sentence,
+so the boundaries before and after it separate larger parts
+than a comma or a semicolon inside it.
 
 ### Enumerator Labels
 
@@ -238,7 +245,7 @@ For a longer segment,
 the layout tries the boundaries in order:
 the least nested first,
 and among those the strongest rank.
-A subject counts for nesting only while it is a proper part of the segment.
+A subject or a parenthesis counts for nesting only while it is a proper part of the segment.
 The segment breaks at the first rank that yields a break.
 Each resulting piece that still exceeds the target
 is split in the same way with the boundaries that were not tried.

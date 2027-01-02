@@ -23,6 +23,7 @@ def spacy_optional_boundaries(text: str, doc: Any) -> list[BreakBoundary]:
     for sentence in doc.sents:
         tokens = list(sentence)
         subjects = _subject_ranges(tokens)
+        parentheses = _parenthesis_ranges(tokens)
         for left, right in pairwise(tokens):
             offset = _token_end(left)
             next_offset = int(right.idx)
@@ -35,7 +36,7 @@ def spacy_optional_boundaries(text: str, doc: Any) -> list[BreakBoundary]:
                     offset=offset,
                     rank=rank,
                     depth=_depth(right),
-                    nested_in=_nested_in(subjects, offset, rank),
+                    nested_in=_nested_in(subjects, parentheses, offset, rank),
                 )
             )
 
@@ -52,19 +53,35 @@ def _subject_ranges(tokens: list[Any]) -> list[tuple[int, int]]:
     ]
 
 
+def _parenthesis_ranges(tokens: list[Any]) -> list[tuple[int, int]]:
+    """Source ranges of the matched parenthesis pairs of several tokens."""
+    ranges: list[tuple[int, int]] = []
+    open_offsets: list[int] = []
+    for token in tokens:
+        if str(token.text) == "(":
+            open_offsets.append(int(token.idx))
+        elif str(token.text) == ")" and open_offsets:
+            ranges.append((open_offsets.pop(), _token_end(token)))
+    return ranges
+
+
 def _nested_in(
-    subjects: list[tuple[int, int]], offset: int, rank: Rank
+    subjects: list[tuple[int, int]],
+    parentheses: list[tuple[int, int]],
+    offset: int,
+    rank: Rank,
 ) -> tuple[tuple[int, int], ...]:
-    """Subjects that contain a boundary.
+    """Subjects and parentheses that contain a boundary.
 
     A boundary inside a subject is used only after the boundary
-    between that subject and its predicate.
-    Punctuation that separates clauses is not nested,
+    between that subject and its predicate,
+    and a boundary inside a parenthesis only after the boundaries around the parenthesis.
+    Punctuation that separates clauses is not nested in a subject,
     because the parser's subject ranges are less reliable than the punctuation.
+    A parenthesis is itself punctuation, so it nests every rank.
     """
-    if rank <= Rank.COMMA:
-        return ()
-    return tuple(subject for subject in subjects if subject[0] < offset < subject[1])
+    phrases = [*parentheses] if rank <= Rank.COMMA else [*subjects, *parentheses]
+    return tuple(phrase for phrase in phrases if phrase[0] < offset < phrase[1])
 
 
 def dedupe_boundaries(

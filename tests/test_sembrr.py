@@ -815,6 +815,34 @@ class RealEngineEndToEndTests(unittest.TestCase):
 
         self.assertEqual(format_markdown(source, self.engine, BreakOptions()), expected)
 
+    def test_parenthesis_breaks_inside_only_when_it_exceeds_the_target(self) -> None:
+        cases = [
+            (
+                "The tool evaluates the encoder functions "
+                "(the header function and its counterparts for loops, blocks and labels) "
+                "with constants for the fixed fields and symbolic values for the other fields.\n",
+                "The tool evaluates the encoder functions\n"
+                "(the header function and its counterparts for loops, blocks and labels)\n"
+                "with constants for the fixed fields and symbolic values for the other fields.\n",
+            ),
+            (
+                "The report lists the failed jobs (the first group was stopped by the operator; "
+                "the second group reached the time limit of the queue) in the summary.\n",
+                "The report lists the failed jobs (the first group was stopped by the operator;\n"
+                "the second group reached the time limit of the queue) in the summary.\n",
+            ),
+            (
+                "(The first group was stopped by the operator after the warning, "
+                "and the second group reached the time limit of the queue.)\n",
+                "(The first group was stopped by the operator after the warning,\n"
+                "and the second group reached the time limit of the queue.)\n",
+            ),
+        ]
+
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(format_markdown(source, self.engine, BreakOptions()), expected)
+
     def test_enumerator_label_stays_with_its_sentence(self) -> None:
         cases = [
             (
