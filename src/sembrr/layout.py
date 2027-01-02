@@ -164,13 +164,13 @@ def _fewest(
     """Choose the fewest boundaries that make every line fit.
 
     Paths compare by total overflow, then short lines, then breaks,
-    then the depth of the chosen boundaries.
+    then the ranks and then the depths of the chosen boundaries.
     """
     points = [BreakBoundary(start, Rank.SENTENCE), *boundaries, BreakBoundary(end, Rank.SENTENCE)]
-    worst = (len(text) + 1, 0, 0, 0)
+    worst = (len(text) + 1, 0, 0, 0, 0)
     costs = [worst] * len(points)
     previous: list[int | None] = [None] * len(points)
-    costs[0] = (0, 0, 0, 0)
+    costs[0] = (0, 0, 0, 0, 0)
 
     for right in range(1, len(points)):
         for left in range(right):
@@ -180,7 +180,8 @@ def _fewest(
                 costs[left][0] + _overflow(line, options),
                 costs[left][1] + (line < options.min_chars),
                 costs[left][2] + (not final),
-                costs[left][3] + (0 if final else points[right].depth),
+                costs[left][3] + (0 if final else int(points[right].rank)),
+                costs[left][4] + (0 if final else points[right].depth),
             )
             if total < costs[right]:
                 costs[right] = total

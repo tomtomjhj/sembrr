@@ -843,6 +843,20 @@ class RealEngineEndToEndTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(format_markdown(source, self.engine, BreakOptions()), expected)
 
+    def test_stronger_rank_wins_between_layouts_with_equal_breaks(self) -> None:
+        source = (
+            "The tool evaluates the encoder functions of the format "
+            "(the header function and its counterparts for loops, blocks and labels) "
+            "with constants for the fixed fields and symbolic values for the other fields.\n"
+        )
+        expected = (
+            "The tool evaluates the encoder functions of the format\n"
+            "(the header function and its counterparts for loops, blocks and labels)\n"
+            "with constants for the fixed fields and symbolic values for the other fields.\n"
+        )
+
+        self.assertEqual(format_markdown(source, self.engine, BreakOptions()), expected)
+
     def test_enumerator_label_stays_with_its_sentence(self) -> None:
         cases = [
             (

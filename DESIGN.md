@@ -261,7 +261,8 @@ How a rank is applied depends on what its boundaries separate:
   *clause*,
   and *phrase* boundaries are applied sparingly.
   The layout selects the fewest boundaries that make every line fit,
-  and among equal choices the boundaries of the lowest total depth.
+  and among equal choices the boundaries of the strongest ranks,
+  then of the lowest total depth.
   These boundaries accumulate while the order advances,
   so that a weaker or more nested boundary can complete a layout
   that the earlier boundaries could not reach alone.
