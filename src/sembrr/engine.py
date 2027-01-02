@@ -45,6 +45,7 @@ class SentenceEngine:
         except OSError as error:
             raise SentenceEngineError(f"spaCy model not found: {model}") from error
 
+        _drop_unpunctuated_contractions(self._nlp.tokenizer)
         self._has_parser = bool(self._nlp.has_pipe("parser"))
         if not self._has_sentence_boundaries():
             raise SentenceEngineError(f"spaCy model does not provide sentence boundaries: {model}")
@@ -117,6 +118,29 @@ class SentenceEngine:
                 boundaries.append(BreakBoundary(offset=offset, rank=Rank.SENTENCE))
 
         return boundaries
+
+
+APOSTROPHES = "'\u2019"
+
+
+def _drop_unpunctuated_contractions(tokenizer: Any) -> None:
+    """Remove the tokenizer special cases for contractions written without an apostrophe.
+
+    spaCy splits `id` like `I'd` and `wont` like `won't`.
+    Such a split gives a wrong parse when the word is an ordinary word,
+    and the formatter does not target text that omits the apostrophes.
+    """
+    rules = tokenizer.rules
+    unpunctuated = {
+        key.translate(str.maketrans("", "", APOSTROPHES))
+        for key in rules
+        if any(apostrophe in key for apostrophe in APOSTROPHES)
+    }
+    tokenizer.rules = {
+        key: pieces
+        for key, pieces in rules.items()
+        if not (key.isalpha() and len(pieces) > 1 and key in unpunctuated)
+    }
 
 
 CLOSING_SENTENCE_MARKUP = "\"')]}"

@@ -809,6 +809,12 @@ class RealEngineEndToEndTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(format_markdown(source, self.engine, options), expected)
 
+    def test_word_spelled_like_unpunctuated_contraction_stays_in_its_sentence(self) -> None:
+        source = "The value is computed by the server from its complex id. The row stays.\n"
+        expected = "The value is computed by the server from its complex id.\nThe row stays.\n"
+
+        self.assertEqual(format_markdown(source, self.engine, BreakOptions()), expected)
+
     def test_enumerator_label_stays_with_its_sentence(self) -> None:
         cases = [
             (
